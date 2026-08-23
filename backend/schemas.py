@@ -1,16 +1,45 @@
 from pydantic import BaseModel, Field
+from typing import List, Optional
 
 
 class ExtractRequest(BaseModel):
-    text: str = Field(..., min_length=1, description="用户语音识别后的原文")
+    text: str = Field(..., min_length=1, description="待提取的语音识别文字")
 
 
-class ExtractResponse(BaseModel):
-    success: bool = True
+class ExtractResult(BaseModel):
     address_a: str
     address_b: str
     category: str
 
 
-class AsrResponse(BaseModel):
-    text: str
+class ExtractResponse(BaseModel):
+    success: bool
+    data: Optional[ExtractResult] = None
+    message: Optional[str] = None
+
+
+class SearchRequest(BaseModel):
+    address_a: str = Field(..., min_length=1, description="我的地址")
+    address_b: str = Field(..., min_length=1, description="朋友的地址")
+    category: str = Field(..., min_length=1, description="碰面类型")
+
+
+class Midpoint(BaseModel):
+    lng: float
+    lat: float
+
+
+class PoiItem(BaseModel):
+    name: str
+    address: str
+
+
+class SearchData(BaseModel):
+    midpoint: Midpoint
+    pois: List[PoiItem]
+
+
+class SearchResponse(BaseModel):
+    success: bool
+    data: Optional[SearchData] = None
+    message: Optional[str] = None
