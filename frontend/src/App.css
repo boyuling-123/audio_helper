@@ -1,0 +1,197 @@
+.app {
+  min-height: 100vh;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 24px 20px 40px;
+}
+
+.app-header {
+  text-align: center;
+  margin-bottom: 32px;
+}
+
+.app-title {
+  margin: 0 0 8px;
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #111;
+}
+
+.app-subtitle {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: #666;
+}
+
+.app-main {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+/* 录音按钮 */
+.record-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.record-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 160px;
+  height: 160px;
+  border: none;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #ff6b5b, #e84a3a);
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(232, 74, 58, 0.35);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.record-button:hover {
+  transform: scale(1.03);
+  box-shadow: 0 10px 28px rgba(232, 74, 58, 0.45);
+}
+
+.record-button:active {
+  transform: scale(0.97);
+}
+
+.record-button__icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.3);
+}
+
+.record-button__label {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.record-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #999;
+}
+
+/* 结果区域 */
+.result-section {
+  background: #fff;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+}
+
+.result-section__title {
+  margin: 0 0 16px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #333;
+}
+
+.result-card {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #f8f9fa;
+  border: 1px solid #eee;
+}
+
+.result-card--highlight {
+  background: #fff8f6;
+  border-color: #ffd4cc;
+}
+
+.result-card__label {
+  margin: 0 0 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #888;
+}
+
+.result-card__text {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  color: #222;
+}
+
+.poi-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.poi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.poi-item__name {
+  font-size: 0.95rem;
+  color: #111;
+}
+
+.poi-item__address,
+.poi-item__distance {
+  font-size: 0.85rem;
+  color: #666;
+}
+
+.poi-item__distance {
+  color: #e84a3a;
+  font-weight: 500;
+}
+
+/* 播放按钮 */
+.play-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+.play-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 24px;
+  border: 2px solid #e84a3a;
+  border-radius: 999px;
+  background: #fff;
+  color: #e84a3a;
+  font-size: 0.95rem;
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.play-button:hover {
+  background: #e84a3a;
+  color: #fff;
+}
+
+.play-button__icon {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 7px 0 7px 12px;
+  border-color: transparent transparent transparent currentColor;
+  margin-left: 2px;
+}
+
+.play-button:hover .play-button__icon {
+  border-left-color: #fff;
+}
