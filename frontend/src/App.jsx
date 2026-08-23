@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { transcribeAudio } from './api/asr'
 import { extractInfo } from './api/extract'
+import { finalizeResult } from './api/finalize'
 import { searchPlaces } from './api/search'
 import { uploadAudio } from './api/upload'
 import './App.css'
 
 const MAX_RECORD_MS = 60_000
-
-const EXAMPLE_DATA = {
-  reply:
-    '建议在星巴克（武林广场店）碰面，离你们两人差不多一样远，大约各 3 公里。店里环境安静，适合聊天等人。',
-}
 
 function getWebmMimeType() {
   const candidates = ['audio/webm;codecs=opus', 'audio/webm']
@@ -28,6 +25,10 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
+function getErrorMessage(error, fallback) {
+  return error.response?.data?.detail || error.response?.data?.message || fallback
+}
+
 function App() {
   const [isRecording, setIsRecording] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
@@ -36,14 +37,19 @@ function App() {
   const [uploadStatus, setUploadStatus] = useState('idle')
   const [uploadedFilename, setUploadedFilename] = useState('')
   const [uploadError, setUploadError] = useState('')
+  const [asrStatus, setAsrStatus] = useState('idle')
+  const [asrError, setAsrError] = useState('')
   const [transcript, setTranscript] = useState('')
-  const [transcriptInput, setTranscriptInput] = useState('')
   const [extractStatus, setExtractStatus] = useState('idle')
   const [extractError, setExtractError] = useState('')
   const [extractedInfo, setExtractedInfo] = useState(null)
   const [searchStatus, setSearchStatus] = useState('idle')
   const [searchError, setSearchError] = useState('')
   const [searchResults, setSearchResults] = useState(null)
+  const [finalizeStatus, setFinalizeStatus] = useState('idle')
+  const [finalizeError, setFinalizeError] = useState('')
+  const [replyText, setReplyText] = useState('')
+  const [replyAudioUrl, setReplyAudioUrl] = useState('')
 
   const mediaRecorderRef = useRef(null)
   const mediaStreamRef = useRef(null)
@@ -54,6 +60,7 @@ function App() {
   const maxDurationTimerRef = useRef(null)
   const pendingStopRef = useRef(false)
   const objectUrlRef = useRef('')
+  const replyAudioRef = useRef(null)
 
   const cleanupStream = useCallback(() => {
     if (mediaStreamRef.current) {
@@ -80,7 +87,26 @@ function App() {
     }
   }, [])
 
-  const finalizeRecording = useCallback(
+  const resetPipelineState = useCallback(() => {
+    setUploadStatus('idle')
+    setUploadError('')
+    setUploadedFilename('')
+    setAsrStatus('idle')
+    setAsrError('')
+    setTranscript('')
+    setExtractStatus('idle')
+    setExtractError('')
+    setExtractedInfo(null)
+    setSearchStatus('idle')
+    setSearchError('')
+    setSearchResults(null)
+    setFinalizeStatus('idle')
+    setFinalizeError('')
+    setReplyText('')
+    setReplyAudioUrl('')
+  }, [])
+
+  const saveRecordingPreview = useCallback(
     async (blob) => {
       revokeObjectUrl()
 
@@ -131,84 +157,139 @@ function App() {
       if (result?.success && result.filename) {
         setUploadStatus('success')
         setUploadedFilename(result.filename)
-      } else {
-        setUploadStatus('error')
-        setUploadError('上传失败，后端未返回有效文件名')
+        return true
       }
+
+      setUploadStatus('error')
+      setUploadError('上传失败，后端未返回有效文件名')
+      return false
     } catch {
       setUploadStatus('error')
       setUploadError('上传失败，请确认后端已在 8003 端口启动')
+      return false
     }
   }, [])
 
-  const runSearch = useCallback(async (info) => {
-    setSearchStatus('loading')
-    setSearchError('')
-    setSearchResults(null)
+  const recognizeSpeech = useCallback(async (blob) => {
+    setAsrStatus('loading')
+    setAsrError('')
+    setTranscript('')
 
     try {
-      const result = await searchPlaces(info)
+      const result = await transcribeAudio(blob, `recording-${Date.now()}.webm`)
+      if (result?.success && result.text?.trim()) {
+        const text = result.text.trim()
+        setTranscript(text)
+        setAsrStatus('success')
+        return text
+      }
+
+      setAsrStatus('error')
+      setAsrError(result?.message || '未识别到有效语音，请重试')
+      return null
+    } catch (error) {
+      setAsrStatus('error')
+      setAsrError(getErrorMessage(error, '语音识别失败，请重试'))
+      return null
+    }
+  }, [])
+
+  const runFinalize = useCallback(async (searchData, extracted) => {
+    setFinalizeStatus('loading')
+    setFinalizeError('')
+    setReplyText('')
+    setReplyAudioUrl('')
+
+    try {
+      const result = await finalizeResult({
+        midpoint: searchData.midpoint,
+        pois: searchData.pois,
+        address_a: extracted.address_a,
+        address_b: extracted.address_b,
+        category: extracted.category,
+      })
+
       if (result?.success && result.data) {
-        setSearchResults(result.data)
-        setSearchStatus('success')
-      } else {
+        const { reply_text: text, audio_base64: audioBase64, audio_mime: audioMime } = result.data
+        setReplyText(text)
+        setReplyAudioUrl(`data:${audioMime || 'audio/mpeg'};base64,${audioBase64}`)
+        setFinalizeStatus('success')
+        return
+      }
+
+      setFinalizeStatus('error')
+      setFinalizeError(result?.message || '语音播报生成失败，请稍后再试')
+    } catch (error) {
+      setFinalizeStatus('error')
+      setFinalizeError(getErrorMessage(error, '语音播报生成失败，请稍后再试'))
+    }
+  }, [])
+
+  const runSearch = useCallback(
+    async (info) => {
+      setSearchStatus('loading')
+      setSearchError('')
+      setSearchResults(null)
+      setFinalizeStatus('idle')
+      setFinalizeError('')
+      setReplyText('')
+      setReplyAudioUrl('')
+
+      try {
+        const result = await searchPlaces(info)
+        if (result?.success && result.data) {
+          setSearchResults(result.data)
+          setSearchStatus('success')
+          await runFinalize(result.data, info)
+          return
+        }
+
         setSearchStatus('error')
         setSearchError(result?.message || '地点搜索失败，请换个地址或类型重试')
+      } catch (error) {
+        setSearchStatus('error')
+        setSearchError(getErrorMessage(error, '地点搜索失败，请稍后再试'))
       }
-    } catch (error) {
-      setSearchStatus('error')
-      setSearchError(
-        error.response?.data?.detail || error.response?.data?.message || '地点搜索失败，请稍后再试',
-      )
-    }
-  }, [])
-
-  const runExtract = useCallback(async (text) => {
-    const trimmed = text.trim()
-    if (!trimmed) {
-      setExtractStatus('idle')
-      setExtractError('')
-      setExtractedInfo(null)
-      return
-    }
-
-    setTranscript(trimmed)
-    setExtractStatus('loading')
-    setExtractError('')
-    setExtractedInfo(null)
-    setSearchStatus('idle')
-    setSearchError('')
-    setSearchResults(null)
-
-    try {
-      const result = await extractInfo(trimmed)
-      if (result?.success && result.data) {
-        setExtractedInfo(result.data)
-        setExtractStatus('success')
-        await runSearch(result.data)
-      } else {
-        setExtractStatus('error')
-        setExtractError(result?.message || '信息提取失败，请换个说法重试')
-      }
-    } catch (error) {
-      setExtractStatus('error')
-      setExtractError(
-        error.response?.data?.detail || error.response?.data?.message || '信息提取失败，请稍后再试',
-      )
-    }
-  }, [runSearch])
-
-  const handleTranscriptReady = useCallback(
-    async (text) => {
-      setTranscriptInput(text)
-      await runExtract(text)
     },
-    [runExtract],
+    [runFinalize],
   )
 
-  const handleExtractClick = () => {
-    handleTranscriptReady(transcriptInput)
-  }
+  const runExtract = useCallback(
+    async (text) => {
+      const trimmed = text.trim()
+      if (!trimmed) {
+        return
+      }
+
+      setExtractStatus('loading')
+      setExtractError('')
+      setExtractedInfo(null)
+      setSearchStatus('idle')
+      setSearchError('')
+      setSearchResults(null)
+      setFinalizeStatus('idle')
+      setFinalizeError('')
+      setReplyText('')
+      setReplyAudioUrl('')
+
+      try {
+        const result = await extractInfo(trimmed)
+        if (result?.success && result.data) {
+          setExtractedInfo(result.data)
+          setExtractStatus('success')
+          await runSearch(result.data)
+          return
+        }
+
+        setExtractStatus('error')
+        setExtractError(result?.message || '信息提取失败，请换个说法重试')
+      } catch (error) {
+        setExtractStatus('error')
+        setExtractError(getErrorMessage(error, '信息提取失败，请稍后再试'))
+      }
+    },
+    [runSearch],
+  )
 
   const stopRecording = useCallback(() => {
     pendingStopRef.current = true
@@ -231,17 +312,7 @@ function App() {
     }
 
     setRecordError('')
-    setUploadStatus('idle')
-    setUploadError('')
-    setUploadedFilename('')
-    setTranscript('')
-    setTranscriptInput('')
-    setExtractStatus('idle')
-    setExtractError('')
-    setExtractedInfo(null)
-    setSearchStatus('idle')
-    setSearchError('')
-    setSearchResults(null)
+    resetPipelineState()
     pendingStopRef.current = false
 
     const mimeType = getWebmMimeType()
@@ -287,8 +358,18 @@ function App() {
           return
         }
 
-        await finalizeRecording(blob)
-        await sendRecordingToBackend(blob)
+        await saveRecordingPreview(blob)
+        const uploaded = await sendRecordingToBackend(blob)
+        if (!uploaded) {
+          return
+        }
+
+        const asrText = await recognizeSpeech(blob)
+        if (!asrText) {
+          return
+        }
+
+        await runExtract(asrText)
       }
 
       recorder.onerror = () => {
@@ -319,7 +400,17 @@ function App() {
         setRecordError('无法启动录音，请检查麦克风是否可用')
       }
     }
-  }, [cleanupStream, clearTimers, finalizeRecording, isRecording, sendRecordingToBackend, stopRecording])
+  }, [
+    cleanupStream,
+    clearTimers,
+    isRecording,
+    recognizeSpeech,
+    resetPipelineState,
+    runExtract,
+    saveRecordingPreview,
+    sendRecordingToBackend,
+    stopRecording,
+  ])
 
   const handlePointerDown = (event) => {
     event.preventDefault()
@@ -335,8 +426,23 @@ function App() {
   }
 
   const handlePlayClick = () => {
-    window.alert('播放功能下一步实现')
+    if (!replyAudioUrl || !replyAudioRef.current) {
+      return
+    }
+    replyAudioRef.current.play().catch(() => {
+      setFinalizeError('无法自动播放，请再次点击播放按钮')
+    })
   }
+
+  useEffect(() => {
+    if (!replyAudioUrl || !replyAudioRef.current) {
+      return
+    }
+
+    replyAudioRef.current.play().catch(() => {
+      // 浏览器可能拦截自动播放，保留播放按钮供用户手动触发
+    })
+  }, [replyAudioUrl])
 
   useEffect(() => {
     return () => {
@@ -405,9 +511,7 @@ function App() {
             {uploadStatus === 'idle' && (
               <p className="result-card__text result-card__text--muted">录音完成后将自动上传到后端</p>
             )}
-            {uploadStatus === 'uploading' && (
-              <p className="result-card__text">正在上传音频…</p>
-            )}
+            {uploadStatus === 'uploading' && <p className="result-card__text">正在上传音频…</p>}
             {uploadStatus === 'success' && (
               <p className="result-card__text">
                 上传成功，服务器文件名：
@@ -421,42 +525,24 @@ function App() {
 
           <div className="result-card">
             <h3 className="result-card__label">你说的话</h3>
-            {transcript ? (
-              <p className="result-card__text">{transcript}</p>
-            ) : (
-              <p className="result-card__text result-card__text--muted">
-                ASR 识别结果将显示在这里
-              </p>
+            {asrStatus === 'idle' && !transcript && (
+              <p className="result-card__text result-card__text--muted">等待语音识别…</p>
             )}
-            <div className="transcript-test">
-              <textarea
-                className="transcript-input"
-                value={transcriptInput}
-                onChange={(event) => setTranscriptInput(event.target.value)}
-                placeholder="ASR 接入前可手动输入测试，例如：我在望京SOHO，朋友在国贸，帮我们找个中间的咖啡店"
-                rows={3}
-              />
-              <button
-                type="button"
-                className="extract-button"
-                onClick={handleExtractClick}
-                disabled={extractStatus === 'loading' || !transcriptInput.trim()}
-              >
-                {extractStatus === 'loading' ? '提取中…' : '提取信息'}
-              </button>
-            </div>
+            {asrStatus === 'loading' && <p className="result-card__text">正在识别语音…</p>}
+            {asrStatus === 'error' && (
+              <p className="result-card__text result-card__text--error">{asrError}</p>
+            )}
+            {transcript && <p className="result-card__text">{transcript}</p>}
           </div>
 
           <div className="result-card result-card--highlight">
             <h3 className="result-card__label">提取信息</h3>
             {extractStatus === 'idle' && (
               <p className="result-card__text result-card__text--muted">
-                识别文字后将自动提取地址与碰面类型
+                识别完成后将自动提取地址与碰面类型
               </p>
             )}
-            {extractStatus === 'loading' && (
-              <p className="result-card__text">正在提取地址信息…</p>
-            )}
+            {extractStatus === 'loading' && <p className="result-card__text">正在提取地址信息…</p>}
             {extractStatus === 'error' && (
               <p className="result-card__text result-card__text--error">{extractError}</p>
             )}
@@ -479,20 +565,13 @@ function App() {
           </div>
 
           <div className="result-card">
-            <h3 className="result-card__label">推荐回复</h3>
-            <p className="result-card__text">{EXAMPLE_DATA.reply}</p>
-          </div>
-
-          <div className="result-card">
             <h3 className="result-card__label">推荐地点</h3>
             {searchStatus === 'idle' && (
               <p className="result-card__text result-card__text--muted">
                 提取信息后将自动搜索中点附近的地点
               </p>
             )}
-            {searchStatus === 'loading' && (
-              <p className="result-card__text">正在搜索中点附近的地点…</p>
-            )}
+            {searchStatus === 'loading' && <p className="result-card__text">正在搜索中点附近的地点…</p>}
             {searchStatus === 'error' && (
               <p className="result-card__text result-card__text--error">{searchError}</p>
             )}
@@ -508,16 +587,36 @@ function App() {
             )}
           </div>
 
+          <div className="result-card result-card--highlight">
+            <h3 className="result-card__label">推荐回复</h3>
+            {finalizeStatus === 'idle' && (
+              <p className="result-card__text result-card__text--muted">
+                搜索完成后将自动生成语音播报
+              </p>
+            )}
+            {finalizeStatus === 'loading' && <p className="result-card__text">正在生成语音播报…</p>}
+            {finalizeStatus === 'error' && (
+              <p className="result-card__text result-card__text--error">{finalizeError}</p>
+            )}
+            {finalizeStatus === 'success' && replyText && (
+              <p className="result-card__text">{replyText}</p>
+            )}
+          </div>
+
           <div className="play-row">
             <button
               type="button"
               className="play-button"
               onClick={handlePlayClick}
+              disabled={!replyAudioUrl}
               aria-label="播放语音回复"
             >
               <span className="play-button__icon" aria-hidden="true" />
-              播放语音回复
+              {finalizeStatus === 'loading' ? '生成中…' : '播放语音回复'}
             </button>
+            <audio ref={replyAudioRef} className="reply-audio-hidden" src={replyAudioUrl || undefined}>
+              您的浏览器不支持音频播放
+            </audio>
           </div>
         </section>
       </main>

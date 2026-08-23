@@ -356,3 +356,12 @@
 .play-button:hover .play-button__icon {
   border-left-color: #fff;
 }
+
+.play-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.reply-audio-hidden {
+  display: none;
+}

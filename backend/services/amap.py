@@ -195,6 +195,12 @@ async def search_meetup_places(address_a: str, address_b: str, category: str) ->
         logger.error("碰面搜索失败：高德网络请求异常，错误=%s", exc)
         raise ValueError("地图服务连接失败，请检查网络后重试") from exc
 
+    logger.info(
+        "【地点搜索】审核通过，中点=(%s, %s)，返回 %s 个地点",
+        midpoint.lng,
+        midpoint.lat,
+        len(pois),
+    )
     return {
         "midpoint": {"lng": midpoint.lng, "lat": midpoint.lat},
         "pois": pois,

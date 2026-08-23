@@ -18,6 +18,12 @@ class ExtractResponse(BaseModel):
     message: Optional[str] = None
 
 
+class AsrResponse(BaseModel):
+    success: bool
+    text: Optional[str] = None
+    message: Optional[str] = None
+
+
 class SearchRequest(BaseModel):
     address_a: str = Field(..., min_length=1, description="我的地址")
     address_b: str = Field(..., min_length=1, description="朋友的地址")
@@ -42,4 +48,24 @@ class SearchData(BaseModel):
 class SearchResponse(BaseModel):
     success: bool
     data: Optional[SearchData] = None
+    message: Optional[str] = None
+
+
+class FinalizeRequest(BaseModel):
+    midpoint: Midpoint
+    pois: List[PoiItem]
+    address_a: Optional[str] = None
+    address_b: Optional[str] = None
+    category: Optional[str] = None
+
+
+class FinalizeData(BaseModel):
+    reply_text: str
+    audio_base64: str
+    audio_mime: str = "audio/mpeg"
+
+
+class FinalizeResponse(BaseModel):
+    success: bool
+    data: Optional[FinalizeData] = None
     message: Optional[str] = None

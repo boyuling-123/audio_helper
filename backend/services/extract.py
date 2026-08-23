@@ -121,4 +121,11 @@ async def extract_meetup_info(text: str) -> dict[str, str]:
         logger.error("信息提取失败：DeepSeek 响应结构异常，body=%r", body)
         raise ValueError("信息提取服务返回异常，请稍后再试") from exc
 
-    return parse_model_content(content)
+    result = parse_model_content(content)
+    logger.info(
+        "【信息提取】审核通过，address_a=%r，address_b=%r，category=%r",
+        result["address_a"],
+        result["address_b"],
+        result["category"],
+    )
+    return result
