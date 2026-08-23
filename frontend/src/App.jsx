@@ -1,22 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { extractInfo } from './api/extract'
-import { transcribeAudio } from './api/asr'
+import { searchPlaces } from './api/search'
 import { uploadAudio } from './api/upload'
 import './App.css'
 
 const MAX_RECORD_MS = 60_000
 
 const EXAMPLE_DATA = {
-  transcript: '我在杭州东站，朋友在西湖龙翔桥地铁站，帮我们找个中间的咖啡店',
   reply:
     '建议在星巴克（武林广场店）碰面，离你们两人差不多一样远，大约各 3 公里。店里环境安静，适合聊天等人。',
-  pois: [
-    {
-      name: '星巴克（武林广场店）',
-      address: '杭州市下城区武林广场地铁站附近',
-      distance: '距路线中点约 320 米',
-    },
-  ],
 }
 
 function getWebmMimeType() {
@@ -44,12 +36,14 @@ function App() {
   const [uploadStatus, setUploadStatus] = useState('idle')
   const [uploadedFilename, setUploadedFilename] = useState('')
   const [uploadError, setUploadError] = useState('')
-  const [asrStatus, setAsrStatus] = useState('idle')
-  const [asrError, setAsrError] = useState('')
   const [transcript, setTranscript] = useState('')
+  const [transcriptInput, setTranscriptInput] = useState('')
   const [extractStatus, setExtractStatus] = useState('idle')
-  const [extracted, setExtracted] = useState(null)
   const [extractError, setExtractError] = useState('')
+  const [extractedInfo, setExtractedInfo] = useState(null)
+  const [searchStatus, setSearchStatus] = useState('idle')
+  const [searchError, setSearchError] = useState('')
+  const [searchResults, setSearchResults] = useState(null)
 
   const mediaRecorderRef = useRef(null)
   const mediaStreamRef = useRef(null)
@@ -137,79 +131,84 @@ function App() {
       if (result?.success && result.filename) {
         setUploadStatus('success')
         setUploadedFilename(result.filename)
-        return true
+      } else {
+        setUploadStatus('error')
+        setUploadError('上传失败，后端未返回有效文件名')
       }
-
-      setUploadStatus('error')
-      setUploadError('上传失败，后端未返回有效文件名')
-      return false
     } catch {
       setUploadStatus('error')
       setUploadError('上传失败，请确认后端已在 8003 端口启动')
-      return false
     }
   }, [])
 
-  const applyTranscript = useCallback(async (text) => {
-    const trimmed = text?.trim()
+  const runSearch = useCallback(async (info) => {
+    setSearchStatus('loading')
+    setSearchError('')
+    setSearchResults(null)
+
+    try {
+      const result = await searchPlaces(info)
+      if (result?.success && result.data) {
+        setSearchResults(result.data)
+        setSearchStatus('success')
+      } else {
+        setSearchStatus('error')
+        setSearchError(result?.message || '地点搜索失败，请换个地址或类型重试')
+      }
+    } catch (error) {
+      setSearchStatus('error')
+      setSearchError(
+        error.response?.data?.detail || error.response?.data?.message || '地点搜索失败，请稍后再试',
+      )
+    }
+  }, [])
+
+  const runExtract = useCallback(async (text) => {
+    const trimmed = text.trim()
     if (!trimmed) {
+      setExtractStatus('idle')
+      setExtractError('')
+      setExtractedInfo(null)
       return
     }
 
     setTranscript(trimmed)
     setExtractStatus('loading')
     setExtractError('')
-    setExtracted(null)
+    setExtractedInfo(null)
+    setSearchStatus('idle')
+    setSearchError('')
+    setSearchResults(null)
 
     try {
       const result = await extractInfo(trimmed)
-      if (result?.success && result.address_a && result.address_b && result.category) {
-        setExtracted({
-          address_a: result.address_a,
-          address_b: result.address_b,
-          category: result.category,
-        })
+      if (result?.success && result.data) {
+        setExtractedInfo(result.data)
         setExtractStatus('success')
+        await runSearch(result.data)
       } else {
         setExtractStatus('error')
-        setExtractError('信息提取失败，请换种说法重试')
+        setExtractError(result?.message || '信息提取失败，请换个说法重试')
       }
     } catch (error) {
-      const detail = error.response?.data?.detail
-      const message = typeof detail === 'string'
-        ? detail
-        : '信息提取失败，请换种说法重试'
       setExtractStatus('error')
-      setExtractError(message)
+      setExtractError(
+        error.response?.data?.detail || error.response?.data?.message || '信息提取失败，请稍后再试',
+      )
     }
-  }, [])
+  }, [runSearch])
 
-  const recognizeSpeech = useCallback(async (blob) => {
-    setAsrStatus('loading')
-    setAsrError('')
-    setTranscript('')
+  const handleTranscriptReady = useCallback(
+    async (text) => {
+      setTranscriptInput(text)
+      await runExtract(text)
+    },
+    [runExtract],
+  )
 
-    try {
-      const result = await transcribeAudio(blob, `recording-${Date.now()}.webm`)
-      const text = result?.text?.trim()
-      if (text) {
-        setAsrStatus('success')
-        return text
-      }
-
-      setAsrStatus('error')
-      setAsrError('未识别到有效语音，请重试')
-      return null
-    } catch (error) {
-      const detail = error.response?.data?.detail
-      const message = typeof detail === 'string'
-        ? detail
-        : '语音识别失败，请重试'
-      setAsrStatus('error')
-      setAsrError(message)
-      return null
-    }
-  }, [])
+  const handleExtractClick = () => {
+    handleTranscriptReady(transcriptInput)
+  }
 
   const stopRecording = useCallback(() => {
     pendingStopRef.current = true
@@ -235,12 +234,14 @@ function App() {
     setUploadStatus('idle')
     setUploadError('')
     setUploadedFilename('')
-    setAsrStatus('idle')
-    setAsrError('')
     setTranscript('')
+    setTranscriptInput('')
     setExtractStatus('idle')
     setExtractError('')
-    setExtracted(null)
+    setExtractedInfo(null)
+    setSearchStatus('idle')
+    setSearchError('')
+    setSearchResults(null)
     pendingStopRef.current = false
 
     const mimeType = getWebmMimeType()
@@ -287,15 +288,7 @@ function App() {
         }
 
         await finalizeRecording(blob)
-        const uploaded = await sendRecordingToBackend(blob)
-        if (!uploaded) {
-          return
-        }
-
-        const asrText = await recognizeSpeech(blob)
-        if (asrText) {
-          await applyTranscript(asrText)
-        }
+        await sendRecordingToBackend(blob)
       }
 
       recorder.onerror = () => {
@@ -326,7 +319,7 @@ function App() {
         setRecordError('无法启动录音，请检查麦克风是否可用')
       }
     }
-  }, [applyTranscript, cleanupStream, clearTimers, finalizeRecording, isRecording, recognizeSpeech, sendRecordingToBackend, stopRecording])
+  }, [cleanupStream, clearTimers, finalizeRecording, isRecording, sendRecordingToBackend, stopRecording])
 
   const handlePointerDown = (event) => {
     event.preventDefault()
@@ -428,63 +421,91 @@ function App() {
 
           <div className="result-card">
             <h3 className="result-card__label">你说的话</h3>
-            {asrStatus === 'idle' && !transcript && (
-              <p className="result-card__text result-card__text--muted">等待语音识别…</p>
+            {transcript ? (
+              <p className="result-card__text">{transcript}</p>
+            ) : (
+              <p className="result-card__text result-card__text--muted">
+                ASR 识别结果将显示在这里
+              </p>
             )}
-            {asrStatus === 'loading' && (
-              <p className="result-card__text">正在识别语音…</p>
-            )}
-            {asrStatus === 'error' && (
-              <p className="result-card__text result-card__text--error">{asrError}</p>
-            )}
-            {transcript && <p className="result-card__text">{transcript}</p>}
+            <div className="transcript-test">
+              <textarea
+                className="transcript-input"
+                value={transcriptInput}
+                onChange={(event) => setTranscriptInput(event.target.value)}
+                placeholder="ASR 接入前可手动输入测试，例如：我在望京SOHO，朋友在国贸，帮我们找个中间的咖啡店"
+                rows={3}
+              />
+              <button
+                type="button"
+                className="extract-button"
+                onClick={handleExtractClick}
+                disabled={extractStatus === 'loading' || !transcriptInput.trim()}
+              >
+                {extractStatus === 'loading' ? '提取中…' : '提取信息'}
+              </button>
+            </div>
           </div>
 
-          <div className="result-card">
+          <div className="result-card result-card--highlight">
             <h3 className="result-card__label">提取信息</h3>
             {extractStatus === 'idle' && (
-              <p className="result-card__text result-card__text--muted">识别完成后将自动提取地点和碰面类型</p>
+              <p className="result-card__text result-card__text--muted">
+                识别文字后将自动提取地址与碰面类型
+              </p>
             )}
             {extractStatus === 'loading' && (
-              <p className="result-card__text">正在提取信息…</p>
+              <p className="result-card__text">正在提取地址信息…</p>
             )}
             {extractStatus === 'error' && (
               <p className="result-card__text result-card__text--error">{extractError}</p>
             )}
-            {extractStatus === 'success' && extracted && (
-              <ul className="extract-list">
-                <li className="extract-item">
-                  <span className="extract-item__label">我的位置</span>
-                  <strong className="extract-item__value">{extracted.address_a}</strong>
-                </li>
-                <li className="extract-item">
-                  <span className="extract-item__label">朋友位置</span>
-                  <strong className="extract-item__value">{extracted.address_b}</strong>
-                </li>
-                <li className="extract-item">
-                  <span className="extract-item__label">碰面类型</span>
-                  <strong className="extract-item__value">{extracted.category}</strong>
-                </li>
-              </ul>
+            {extractStatus === 'success' && extractedInfo && (
+              <dl className="extract-list">
+                <div className="extract-item">
+                  <dt>我的地址</dt>
+                  <dd>{extractedInfo.address_a}</dd>
+                </div>
+                <div className="extract-item">
+                  <dt>朋友地址</dt>
+                  <dd>{extractedInfo.address_b}</dd>
+                </div>
+                <div className="extract-item">
+                  <dt>碰面类型</dt>
+                  <dd>{extractedInfo.category}</dd>
+                </div>
+              </dl>
             )}
           </div>
 
-          <div className="result-card result-card--highlight">
+          <div className="result-card">
             <h3 className="result-card__label">推荐回复</h3>
             <p className="result-card__text">{EXAMPLE_DATA.reply}</p>
           </div>
 
           <div className="result-card">
             <h3 className="result-card__label">推荐地点</h3>
-            <ul className="poi-list">
-              {EXAMPLE_DATA.pois.map((poi) => (
-                <li key={poi.name} className="poi-item">
-                  <strong className="poi-item__name">{poi.name}</strong>
-                  <span className="poi-item__address">{poi.address}</span>
-                  <span className="poi-item__distance">{poi.distance}</span>
-                </li>
-              ))}
-            </ul>
+            {searchStatus === 'idle' && (
+              <p className="result-card__text result-card__text--muted">
+                提取信息后将自动搜索中点附近的地点
+              </p>
+            )}
+            {searchStatus === 'loading' && (
+              <p className="result-card__text">正在搜索中点附近的地点…</p>
+            )}
+            {searchStatus === 'error' && (
+              <p className="result-card__text result-card__text--error">{searchError}</p>
+            )}
+            {searchStatus === 'success' && searchResults?.pois?.length > 0 && (
+              <ul className="poi-list">
+                {searchResults.pois.map((poi, index) => (
+                  <li key={`${poi.name}-${index}`} className="poi-item">
+                    <strong className="poi-item__name">{poi.name}</strong>
+                    <span className="poi-item__address">{poi.address}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="play-row">

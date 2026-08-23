@@ -222,10 +222,49 @@
   word-break: break-all;
 }
 
+.transcript-test {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.transcript-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #ddd;
+  border-radius: 10px;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+  color: #222;
+  background: #fff;
+}
+
+.transcript-input:focus {
+  outline: none;
+  border-color: #e84a3a;
+  box-shadow: 0 0 0 3px rgba(232, 74, 58, 0.12);
+}
+
+.extract-button {
+  align-self: flex-start;
+  padding: 10px 18px;
+  border: none;
+  border-radius: 999px;
+  background: #e84a3a;
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.extract-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .extract-list {
   margin: 0;
-  padding: 0;
-  list-style: none;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -237,15 +276,16 @@
   gap: 4px;
 }
 
-.extract-item__label {
+.extract-item dt {
   font-size: 0.8rem;
+  font-weight: 600;
   color: #888;
 }
 
-.extract-item__value {
+.extract-item dd {
+  margin: 0;
   font-size: 0.95rem;
-  color: #111;
-  font-weight: 600;
+  color: #222;
 }
 
 .poi-list {
