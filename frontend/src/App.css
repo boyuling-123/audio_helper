@@ -222,6 +222,32 @@
   word-break: break-all;
 }
 
+.extract-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.extract-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.extract-item__label {
+  font-size: 0.8rem;
+  color: #888;
+}
+
+.extract-item__value {
+  font-size: 0.95rem;
+  color: #111;
+  font-weight: 600;
+}
+
 .poi-list {
   margin: 0;
   padding: 0;
