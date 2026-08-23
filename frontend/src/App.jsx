@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { extractInfo } from './api/extract'
+import { transcribeAudio } from './api/asr'
 import { uploadAudio } from './api/upload'
 import './App.css'
 
@@ -42,6 +44,12 @@ function App() {
   const [uploadStatus, setUploadStatus] = useState('idle')
   const [uploadedFilename, setUploadedFilename] = useState('')
   const [uploadError, setUploadError] = useState('')
+  const [asrStatus, setAsrStatus] = useState('idle')
+  const [asrError, setAsrError] = useState('')
+  const [transcript, setTranscript] = useState('')
+  const [extractStatus, setExtractStatus] = useState('idle')
+  const [extracted, setExtracted] = useState(null)
+  const [extractError, setExtractError] = useState('')
 
   const mediaRecorderRef = useRef(null)
   const mediaStreamRef = useRef(null)
@@ -129,13 +137,77 @@ function App() {
       if (result?.success && result.filename) {
         setUploadStatus('success')
         setUploadedFilename(result.filename)
-      } else {
-        setUploadStatus('error')
-        setUploadError('上传失败，后端未返回有效文件名')
+        return true
       }
+
+      setUploadStatus('error')
+      setUploadError('上传失败，后端未返回有效文件名')
+      return false
     } catch {
       setUploadStatus('error')
       setUploadError('上传失败，请确认后端已在 8003 端口启动')
+      return false
+    }
+  }, [])
+
+  const applyTranscript = useCallback(async (text) => {
+    const trimmed = text?.trim()
+    if (!trimmed) {
+      return
+    }
+
+    setTranscript(trimmed)
+    setExtractStatus('loading')
+    setExtractError('')
+    setExtracted(null)
+
+    try {
+      const result = await extractInfo(trimmed)
+      if (result?.success && result.address_a && result.address_b && result.category) {
+        setExtracted({
+          address_a: result.address_a,
+          address_b: result.address_b,
+          category: result.category,
+        })
+        setExtractStatus('success')
+      } else {
+        setExtractStatus('error')
+        setExtractError('信息提取失败，请换种说法重试')
+      }
+    } catch (error) {
+      const detail = error.response?.data?.detail
+      const message = typeof detail === 'string'
+        ? detail
+        : '信息提取失败，请换种说法重试'
+      setExtractStatus('error')
+      setExtractError(message)
+    }
+  }, [])
+
+  const recognizeSpeech = useCallback(async (blob) => {
+    setAsrStatus('loading')
+    setAsrError('')
+    setTranscript('')
+
+    try {
+      const result = await transcribeAudio(blob, `recording-${Date.now()}.webm`)
+      const text = result?.text?.trim()
+      if (text) {
+        setAsrStatus('success')
+        return text
+      }
+
+      setAsrStatus('error')
+      setAsrError('未识别到有效语音，请重试')
+      return null
+    } catch (error) {
+      const detail = error.response?.data?.detail
+      const message = typeof detail === 'string'
+        ? detail
+        : '语音识别失败，请重试'
+      setAsrStatus('error')
+      setAsrError(message)
+      return null
     }
   }, [])
 
@@ -163,6 +235,12 @@ function App() {
     setUploadStatus('idle')
     setUploadError('')
     setUploadedFilename('')
+    setAsrStatus('idle')
+    setAsrError('')
+    setTranscript('')
+    setExtractStatus('idle')
+    setExtractError('')
+    setExtracted(null)
     pendingStopRef.current = false
 
     const mimeType = getWebmMimeType()
@@ -209,7 +287,15 @@ function App() {
         }
 
         await finalizeRecording(blob)
-        await sendRecordingToBackend(blob)
+        const uploaded = await sendRecordingToBackend(blob)
+        if (!uploaded) {
+          return
+        }
+
+        const asrText = await recognizeSpeech(blob)
+        if (asrText) {
+          await applyTranscript(asrText)
+        }
       }
 
       recorder.onerror = () => {
@@ -240,7 +326,7 @@ function App() {
         setRecordError('无法启动录音，请检查麦克风是否可用')
       }
     }
-  }, [cleanupStream, clearTimers, finalizeRecording, isRecording, sendRecordingToBackend, stopRecording])
+  }, [applyTranscript, cleanupStream, clearTimers, finalizeRecording, isRecording, recognizeSpeech, sendRecordingToBackend, stopRecording])
 
   const handlePointerDown = (event) => {
     event.preventDefault()
@@ -342,7 +428,45 @@ function App() {
 
           <div className="result-card">
             <h3 className="result-card__label">你说的话</h3>
-            <p className="result-card__text">{EXAMPLE_DATA.transcript}</p>
+            {asrStatus === 'idle' && !transcript && (
+              <p className="result-card__text result-card__text--muted">等待语音识别…</p>
+            )}
+            {asrStatus === 'loading' && (
+              <p className="result-card__text">正在识别语音…</p>
+            )}
+            {asrStatus === 'error' && (
+              <p className="result-card__text result-card__text--error">{asrError}</p>
+            )}
+            {transcript && <p className="result-card__text">{transcript}</p>}
+          </div>
+
+          <div className="result-card">
+            <h3 className="result-card__label">提取信息</h3>
+            {extractStatus === 'idle' && (
+              <p className="result-card__text result-card__text--muted">识别完成后将自动提取地点和碰面类型</p>
+            )}
+            {extractStatus === 'loading' && (
+              <p className="result-card__text">正在提取信息…</p>
+            )}
+            {extractStatus === 'error' && (
+              <p className="result-card__text result-card__text--error">{extractError}</p>
+            )}
+            {extractStatus === 'success' && extracted && (
+              <ul className="extract-list">
+                <li className="extract-item">
+                  <span className="extract-item__label">我的位置</span>
+                  <strong className="extract-item__value">{extracted.address_a}</strong>
+                </li>
+                <li className="extract-item">
+                  <span className="extract-item__label">朋友位置</span>
+                  <strong className="extract-item__value">{extracted.address_b}</strong>
+                </li>
+                <li className="extract-item">
+                  <span className="extract-item__label">碰面类型</span>
+                  <strong className="extract-item__value">{extracted.category}</strong>
+                </li>
+              </ul>
+            )}
           </div>
 
           <div className="result-card result-card--highlight">

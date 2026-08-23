@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import aiofiles
-from fastapi import FastAPI, UploadFile
+import httpx
+from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import settings
+from schemas import AsrResponse, ExtractRequest, ExtractResponse
+from services.asr import transcribe_audio
+from services.extract import extract_meetup_info
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s - %(message)s",
+)
 
 app = FastAPI(title="语音约碰面后端")
 
@@ -52,6 +62,46 @@ async def upload_audio(file: UploadFile) -> dict[str, Any]:
         await out_file.write(content)
 
     return {"success": True, "filename": filename}
+
+
+@app.post("/asr", response_model=AsrResponse)
+async def asr(file: UploadFile) -> AsrResponse:
+    audio_bytes = await file.read()
+    filename = file.filename or "recording.webm"
+    content_type = file.content_type
+
+    try:
+        text = await transcribe_audio(audio_bytes, filename, content_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        logging.getLogger(__name__).exception("调用百炼 ASR 时发生网络错误")
+        raise HTTPException(
+            status_code=502,
+            detail="语音识别服务暂时不可用，请稍后重试",
+        ) from exc
+
+    return AsrResponse(text=text)
+
+
+@app.post("/extract", response_model=ExtractResponse)
+async def extract(request: ExtractRequest) -> ExtractResponse:
+    text = request.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="请输入有效的识别文字")
+
+    try:
+        extracted = await extract_meetup_info(text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        logging.getLogger(__name__).exception("调用 DeepSeek 时发生网络错误")
+        raise HTTPException(
+            status_code=502,
+            detail="信息提取服务暂时不可用，请稍后重试",
+        ) from exc
+
+    return ExtractResponse(**extracted)
 
 
 if __name__ == "__main__":
